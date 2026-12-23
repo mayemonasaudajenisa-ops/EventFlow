@@ -1,0 +1,160 @@
+import jwt from 'jsonwebtoken';
+import GuestList from '../models/GuestList.js';
+import EventPlan from '../models/EventPlan.js';
+import { sendRsvpEmail } from '../services/emailService.js';
+
+// Helper — get or create GuestList doc for a plan
+const getOrCreateGuestList = async (planId, userId) => {
+  let list = await GuestList.findOne({ plan: planId, user: userId });
+  if (!list) {
+    list = await GuestList.create({ plan: planId, user: userId, guests: [] });
+  }
+  return list;
+};
+
+// GET /api/guests/:planId
+export const getGuestList = async (req, res) => {
+  try {
+    const list = await GuestList.findOne({ plan: req.params.planId, user: req.user._id });
+    if (!list) return res.json({ success: true, message: 'No guests yet', data: { guests: [] } });
+    return res.json({ success: true, message: 'Guest list retrieved', data: list });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// POST /api/guests/:planId — add guest(s): accepts { guests: [...] } or single guest object
+export const addGuests = async (req, res) => {
+  try {
+    const list = await getOrCreateGuestList(req.params.planId, req.user._id);
+    const incoming = req.body.guests ?? [req.body];
+    list.guests.push(...incoming);
+    await list.save();
+    return res.status(201).json({ success: true, message: 'Guest(s) added', data: list });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// PUT /api/guests/:planId/:guestId
+export const updateGuest = async (req, res) => {
+  try {
+    const list = await GuestList.findOne({ plan: req.params.planId, user: req.user._id });
+    if (!list) return res.status(404).json({ success: false, message: 'Guest list not found' });
+    const guest = list.guests.id(req.params.guestId);
+    if (!guest) return res.status(404).json({ success: false, message: 'Guest not found' });
+    if (req.body.rsvpStatus && req.body.rsvpStatus !== guest.rsvpStatus) {
+      guest.responseAt = new Date();
+    }
+    Object.assign(guest, req.body);
+    await list.save();
+    return res.json({ success: true, message: 'Guest updated', data: guest });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// DELETE /api/guests/:planId/:guestId
+export const removeGuest = async (req, res) => {
+  try {
+    const list = await GuestList.findOne({ plan: req.params.planId, user: req.user._id });
+    if (!list) return res.status(404).json({ success: false, message: 'Guest list not found' });
+    const guest = list.guests.id(req.params.guestId);
+    if (!guest) return res.status(404).json({ success: false, message: 'Guest not found' });
+    guest.deleteOne();
+    await list.save();
+    return res.json({ success: true, message: 'Guest removed', data: null });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// POST /api/guests/:planId/invite — send RSVP emails to selected guests
+export const sendInvites = async (req, res) => {
+  try {
+    const { guestIds } = req.body; // array of guest _id strings to invite
+    const list = await GuestList.findOne({ plan: req.params.planId, user: req.user._id });
+    if (!list) return res.status(404).json({ success: false, message: 'Guest list not found' });
+
+    const plan = await EventPlan.findById(req.params.planId);
+    if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
+
+    const targets = guestIds
+      ? list.guests.filter((g) => guestIds.includes(g._id.toString()))
+      : list.guests;
+
+    const results = [];
+    for (const guest of targets) {
+      if (!guest.email) {
+        results.push({ guestId: guest._id, status: 'skipped', reason: 'no email' });
+        continue;
+      }
+      try {
+        // Generate per-guest JWT token (expires 7 days)
+        const token = jwt.sign(
+          { guestId: guest._id.toString(), planId: plan._id.toString(), listId: list._id.toString() },
+          process.env.JWT_SECRET,
+          { expiresIn: '7d' }
+        );
+        const rsvpLink = `${process.env.CLIENT_URL || 'http://localhost:5173'}/rsvp/${token}`;
+
+        await sendRsvpEmail({
+          to: guest.email,
+          guestName: guest.name,
+          hostName: req.user.name,
+          eventTitle: plan.title,
+          eventDate: plan.eventDate ? new Date(plan.eventDate).toDateString() : 'TBD',
+          eventType: plan.eventType || 'Event',
+          rsvpLink,
+        });
+
+        guest.inviteSentAt = new Date();
+        results.push({ guestId: guest._id, status: 'sent', email: guest.email });
+      } catch (err) {
+        results.push({ guestId: guest._id, status: 'failed', reason: err.message });
+      }
+    }
+
+    await list.save();
+    return res.json({ success: true, message: 'Invitations processed', data: results });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// GET /api/rsvp/:token — PUBLIC — handle RSVP response
+export const handleRsvp = async (req, res) => {
+  try {
+    const { token } = req.params;
+    const { status } = req.query; // attending | declined | maybe
+
+    let decoded;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch {
+      return res.status(400).json({ success: false, message: 'Invalid or expired RSVP link' });
+    }
+
+    const { guestId, listId } = decoded;
+    const list = await GuestList.findById(listId);
+    if (!list) return res.status(404).json({ success: false, message: 'Guest list not found' });
+
+    const guest = list.guests.id(guestId);
+    if (!guest) return res.status(404).json({ success: false, message: 'Guest not found' });
+
+    const allowed = ['attending', 'declined', 'maybe'];
+    if (status && allowed.includes(status)) {
+      guest.rsvpStatus = status;
+      guest.responseAt = new Date();
+      await list.save();
+    }
+
+    return res.json({
+      success: true,
+      message: 'RSVP recorded',
+      data: { name: guest.name, rsvpStatus: guest.rsvpStatus },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
