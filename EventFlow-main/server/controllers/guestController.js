@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import GuestList from '../models/GuestList.js';
 import EventPlan from '../models/EventPlan.js';
 import { getEmailTransportInfo, sendRsvpEmail } from '../services/emailService.js';
+import { createSingleUseActionToken } from '../utils/actionTokens.js';
 
 const buildRsvpPayload = ({ guest, plan, list }) => {
   const token = jwt.sign(
@@ -150,8 +151,15 @@ export const sendInvites = async (req, res) => {
         continue;
       }
 
-      const { rsvpLink, eventDate } = buildRsvpPayload({ guest, plan, list });
+      const eventDate = plan.eventDate ? new Date(plan.eventDate).toDateString() : 'TBD';
       try {
+        // Generate cryptographically random, single-use, expiring token for Accept / Reject links
+        const { acceptUrl, rejectUrl, expiresAt } = await createSingleUseActionToken({
+          listId: list._id,
+          guestId: guest._id,
+          planId: plan._id,
+        });
+
         const emailResult = await sendRsvpEmail({
           to: guest.email,
           guestName: guest.name,
@@ -159,7 +167,8 @@ export const sendInvites = async (req, res) => {
           eventTitle: plan.title,
           eventDate,
           eventType: plan.eventType || 'Event',
-          rsvpLink,
+          acceptUrl,
+          rejectUrl,
         });
 
         guest.inviteSentAt = new Date();
@@ -170,7 +179,7 @@ export const sendInvites = async (req, res) => {
           email: guest.email,
           provider: emailResult?.provider || null,
           messageId: emailResult?.id || null,
-          rsvpLink,
+          expiresAt,
         });
       } catch (err) {
         results.push({
@@ -179,7 +188,6 @@ export const sendInvites = async (req, res) => {
           status: 'failed',
           email: guest.email,
           reason: err.message,
-          rsvpLink,
         });
       }
     }

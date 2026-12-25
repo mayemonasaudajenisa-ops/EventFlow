@@ -27,7 +27,8 @@ const getBrevoConfig = () => {
     return null;
   }
   const senderName = (process.env.BREVO_SENDER_NAME || 'EventFlow').trim();
-  return { apiKey, senderEmail, senderName };
+  const replyToEmail = (process.env.BREVO_REPLY_TO || '').trim();
+  return { apiKey, senderEmail, senderName, replyToEmail };
 };
 
 const getSmtpConfig = () => {
@@ -85,14 +86,16 @@ const buildRsvpEmailHtml = ({
   eventTitle,
   eventDate,
   eventType,
-  rsvpLink,
+  acceptUrl,
+  rejectUrl,
 }) => {
   const safeGuestName = escapeHtml(guestName || 'Guest');
   const safeHostName = escapeHtml(hostName || 'Your host');
   const safeEventTitle = escapeHtml(eventTitle || 'Special Event');
   const safeEventDate = escapeHtml(eventDate || 'TBD');
   const safeEventType = escapeHtml(eventType || 'Special Event');
-  const safeRsvpLink = escapeHtml(rsvpLink);
+  const safeAcceptUrl = escapeHtml(acceptUrl);
+  const safeRejectUrl = escapeHtml(rejectUrl);
 
   return `
 <!DOCTYPE html>
@@ -130,19 +133,27 @@ const buildRsvpEmailHtml = ({
                   </td>
                 </tr>
               </table>
-              <p style="font-size:15px;color:#374151;margin:0 0 28px;">Please let us know if you'll be able to join us by clicking the button below.</p>
-              <!-- CTA -->
-              <table cellpadding="0" cellspacing="0" style="margin:0 auto 28px;">
+              <p style="font-size:15px;color:#374151;margin:0 0 24px;text-align:center;">
+                Please respond to this invitation by selecting one of the options below:
+              </p>
+              <!-- Independent Accept / Reject Buttons -->
+              <table cellpadding="0" cellspacing="0" style="margin:0 auto 24px;">
                 <tr>
-                  <td align="center" style="background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);border-radius:8px;">
-                    <a href="${safeRsvpLink}" style="display:inline-block;padding:14px 36px;color:#fff;font-size:16px;font-weight:600;text-decoration:none;letter-spacing:0.3px;">
-                      RSVP Now &rarr;
+                  <td align="center" style="background:#16a34a;border-radius:8px;">
+                    <a href="${safeAcceptUrl}" style="display:inline-block;padding:14px 36px;color:#fff;font-size:16px;font-weight:600;text-decoration:none;letter-spacing:0.3px;">
+                      Accept
+                    </a>
+                  </td>
+                  <td width="16"></td>
+                  <td align="center" style="background:#dc2626;border-radius:8px;">
+                    <a href="${safeRejectUrl}" style="display:inline-block;padding:14px 36px;color:#fff;font-size:16px;font-weight:600;text-decoration:none;letter-spacing:0.3px;">
+                      Reject
                     </a>
                   </td>
                 </tr>
               </table>
-              <p style="font-size:13px;color:#9ca3af;text-align:center;margin:0;">
-                Or copy this link: <a href="${safeRsvpLink}" style="color:#667eea;">${safeRsvpLink}</a>
+              <p style="font-size:12px;color:#9ca3af;text-align:center;margin:0;">
+                These buttons open a secure single-use confirmation page. No login is required.
               </p>
             </td>
           </tr>
@@ -175,6 +186,9 @@ const sendViaBrevo = async ({ config, to, guestName, subject, html, text }) => {
         name: config.senderName,
         email: config.senderEmail,
       },
+      ...(config.replyToEmail
+        ? { replyTo: { name: config.senderName, email: config.replyToEmail } }
+        : {}),
       to: [{ email: to, name: guestName || undefined }],
       subject,
       htmlContent: html,
@@ -211,17 +225,19 @@ export const sendRsvpEmail = async ({
   eventTitle,
   eventDate,
   eventType,
-  rsvpLink,
+  acceptUrl,
+  rejectUrl,
 }) => {
   const subject = `You're invited to ${eventTitle || 'a special event'}!`;
-  const text = `Hi ${guestName || 'Guest'}, ${hostName || 'Your host'} invites you to ${eventTitle || 'a special event'} (${eventDate || 'TBD'}). RSVP here: ${rsvpLink}`;
+  const text = `Hi ${guestName || 'Guest'}, ${hostName || 'Your host'} invites you to ${eventTitle || 'a special event'} (${eventDate || 'TBD'}). Please open the HTML email to Accept or Reject this invitation.`;
   const html = buildRsvpEmailHtml({
     guestName,
     hostName,
     eventTitle,
     eventDate,
     eventType,
-    rsvpLink,
+    acceptUrl,
+    rejectUrl,
   });
 
   // 1. Prefer Brevo REST API (HTTP API, works for any recipient email with a single verified sender)

@@ -24,7 +24,6 @@ export default function GuestList() {
   const [inviting, setInviting] = useState(false);
   const [inviteMsg, setInviteMsg] = useState('');
   const [inviteTone, setInviteTone] = useState('success');
-  const [emailStatus, setEmailStatus] = useState(null);
   const [shareBusyId, setShareBusyId] = useState('');
   const [copiedGuestId, setCopiedGuestId] = useState('');
 
@@ -51,9 +50,6 @@ export default function GuestList() {
       }
     };
     fetchPlans();
-    api.get('/guests/email-status')
-      .then((res) => setEmailStatus(res.data?.data || null))
-      .catch(() => {});
   }, []);
 
   // ───── Fetch guests when plan changes ─────
@@ -260,27 +256,6 @@ export default function GuestList() {
       </div>
 
       {error && <div className="alert alert-error"><span>{error}</span></div>}
-      {emailStatus?.provider === 'brevo' && (
-        <div className="alert alert-success text-sm py-2">
-          <span>
-            Email API: <strong>Brevo ({emailStatus.from})</strong> — ready to send invitations to any email address.
-          </span>
-        </div>
-      )}
-      {emailStatus?.provider === 'none' && (
-        <div className="alert alert-warning text-sm">
-          <span>
-            Email service is not configured yet. Add <code>BREVO_API_KEY</code> and <code>BREVO_SENDER_EMAIL</code> (or <code>SMTP_USER</code> / <code>SMTP_PASS</code>) in <code>server/.env</code> to send invitations to any Gmail address.
-          </span>
-        </div>
-      )}
-      {emailStatus?.provider === 'smtp' && (
-        <div className="alert alert-success text-sm py-2">
-          <span>
-            Email mode: <strong>SMTP ({emailStatus.from})</strong> — ready to send invitations to any email address.
-          </span>
-        </div>
-      )}
       {inviteMsg && (
         <div
           className={`alert ${

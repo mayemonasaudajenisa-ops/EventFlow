@@ -36,8 +36,6 @@ const eventPlanSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Booking',
       default: null,
-      unique: true,
-      sparse: true,
     },
     title: {
       type: String,
@@ -62,6 +60,15 @@ const eventPlanSchema = new mongoose.Schema(
     notes: { type: String, trim: true },
   },
   { timestamps: true }
+);
+
+// Enforce 1 EventPlan per real Booking while allowing unlimited personal plans (booking: null).
+eventPlanSchema.index(
+  { booking: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { booking: { $type: 'objectId' } },
+  }
 );
 
 const EventPlan = mongoose.model('EventPlan', eventPlanSchema);

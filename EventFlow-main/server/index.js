@@ -27,6 +27,7 @@ import aiRoutes from './routes/aiRoutes.js';
 import guestRoutes from './routes/guestRoutes.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
 import venueRoutes from './routes/venueRoutes.js';
+import actionRoutes from './routes/actionRoutes.js';
 import ChatRoom from './models/ChatRoom.js';
 import ChatMessage from './models/ChatMessage.js';
 
@@ -123,6 +124,9 @@ app.use('/invoices', express.static(path.join(__dirname, 'invoices')));
 
 // Serve uploaded static files
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+// Independent one-click email approval routes (GET /action, POST /action)
+app.use('/', actionRoutes);
 
 // Routes
 app.use('/api/auth', authRoutes);
