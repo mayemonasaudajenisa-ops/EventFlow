@@ -16,7 +16,7 @@ const router = express.Router();
 // Public RSVP response route
 router.get('/rsvp/:token', handleRsvp);
 
-// Active email transport status (Gmail SMTP vs Resend)
+// Active email transport status (Brevo API / Gmail SMTP)
 router.get('/email-status', protect, getEmailStatus);
 
 // Protected guest management routes

@@ -267,10 +267,10 @@ export default function GuestList() {
           </span>
         </div>
       )}
-      {emailStatus?.provider === 'resend' && (
-        <div className="alert alert-info text-sm">
+      {emailStatus?.provider === 'none' && (
+        <div className="alert alert-warning text-sm">
           <span>
-            Email API: <strong>Resend Sandbox</strong> (restricted to your verified owner address). To email <strong>any Gmail address</strong>, add <code>BREVO_API_KEY</code> and <code>BREVO_SENDER_EMAIL</code> (or <code>SMTP_USER</code> / <code>SMTP_PASS</code>) in <code>server/.env</code>.
+            Email service is not configured yet. Add <code>BREVO_API_KEY</code> and <code>BREVO_SENDER_EMAIL</code> (or <code>SMTP_USER</code> / <code>SMTP_PASS</code>) in <code>server/.env</code> to send invitations to any Gmail address.
           </span>
         </div>
       )}

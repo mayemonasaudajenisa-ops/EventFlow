@@ -1,10 +1,6 @@
 import nodemailer from 'nodemailer';
-import { Resend } from 'resend';
 
-// Lazy clients so missing email credentials never crash server startup.
-let resendClient = null;
-let cachedResendKey = '';
-
+// Lazy SMTP client so missing email credentials never crash server startup.
 let smtpTransporter = null;
 let cachedSmtpKey = '';
 
@@ -71,23 +67,6 @@ const getSmtpTransporter = (config) => {
   return smtpTransporter;
 };
 
-const getResend = () => {
-  const apiKey = (process.env.RESEND_API_KEY || '').trim();
-  if (isPlaceholder(apiKey, 'your_resend_api_key_here')) {
-    throw new Error(
-      'Email service is not configured. Set BREVO_API_KEY/BREVO_SENDER_EMAIL, SMTP_USER/SMTP_PASS, or RESEND_API_KEY in server/.env.'
-    );
-  }
-  if (!resendClient || cachedResendKey !== apiKey) {
-    resendClient = new Resend(apiKey);
-    cachedResendKey = apiKey;
-  }
-  return resendClient;
-};
-
-const getResendFromAddress = () =>
-  (process.env.RESEND_FROM_EMAIL || 'EventFlow <onboarding@resend.dev>').trim();
-
 export const getEmailTransportInfo = () => {
   const brevo = getBrevoConfig();
   if (brevo) {
@@ -96,10 +75,6 @@ export const getEmailTransportInfo = () => {
   const smtp = getSmtpConfig();
   if (smtp) {
     return { provider: 'smtp', host: smtp.host, from: smtp.from };
-  }
-  const resendKey = (process.env.RESEND_API_KEY || '').trim();
-  if (!isPlaceholder(resendKey, 'your_resend_api_key_here')) {
-    return { provider: 'resend', from: getResendFromAddress() };
   }
   return { provider: 'none', from: '' };
 };
@@ -226,9 +201,8 @@ const sendViaBrevo = async ({ config, to, guestName, subject, html, text }) => {
 /**
  * Send RSVP invitation email to any email address.
  * Priority:
- *   1. Brevo REST API (BREVO_API_KEY + BREVO_SENDER_EMAIL) — free 300/day, single verified Gmail sender, NO domain needed.
+ *   1. Brevo REST API (BREVO_API_KEY + BREVO_SENDER_EMAIL) — free 300/day, single verified sender, NO domain needed.
  *   2. Gmail / SMTP (SMTP_USER + SMTP_PASS) — sends to ANY email address.
- *   3. Resend API (RESEND_API_KEY + RESEND_FROM_EMAIL) — fallback; requires a verified domain for external recipients.
  */
 export const sendRsvpEmail = async ({
   to,
@@ -272,29 +246,9 @@ export const sendRsvpEmail = async ({
     };
   }
 
-  // 3. Fallback to Resend API
-  const response = await getResend().emails.send({
-    from: getResendFromAddress(),
-    to,
-    subject,
-    html,
-  });
-
-  if (response?.error) {
-    const msg = response.error.message || 'Resend failed to send email';
-    const isSandboxLimit = msg.toLowerCase().includes('only send testing emails');
-    const err = new Error(
-      isSandboxLimit
-        ? `${msg} Tip: To email any Gmail via API without a custom domain, set BREVO_API_KEY and BREVO_SENDER_EMAIL in server/.env.`
-        : msg
-    );
-    err.statusCode = response.error.statusCode || 502;
-    err.name = response.error.name || 'ResendError';
-    throw err;
-  }
-
-  return {
-    provider: 'resend',
-    id: response?.data?.id || null,
-  };
+  const err = new Error(
+    'Email service is not configured. Add BREVO_API_KEY and BREVO_SENDER_EMAIL (or SMTP_USER and SMTP_PASS) in server/.env.'
+  );
+  err.statusCode = 503;
+  throw err;
 };
