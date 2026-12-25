@@ -1,7 +1,62 @@
 import jwt from 'jsonwebtoken';
 import GuestList from '../models/GuestList.js';
 import EventPlan from '../models/EventPlan.js';
-import { sendRsvpEmail } from '../services/emailService.js';
+import { getEmailTransportInfo, sendRsvpEmail } from '../services/emailService.js';
+
+const buildRsvpPayload = ({ guest, plan, list }) => {
+  const token = jwt.sign(
+    {
+      guestId: guest._id.toString(),
+      planId: plan._id.toString(),
+      listId: list._id.toString(),
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: '7d' }
+  );
+
+  const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+  const rsvpLink = `${clientUrl}/rsvp/${token}`;
+  const eventDate = plan.eventDate ? new Date(plan.eventDate).toDateString() : 'TBD';
+
+  return { token, rsvpLink, eventDate };
+};
+
+// GET /api/guests/email-status — protected — tells UI which Email API/transport is active
+export const getEmailStatus = async (req, res) => {
+  return res.json({
+    success: true,
+    data: getEmailTransportInfo(),
+  });
+};
+
+// GET /api/guests/:planId/:guestId/invite-link — protected — generate RSVP link for a guest
+export const getGuestInviteLink = async (req, res) => {
+  try {
+    const list = await GuestList.findOne({ plan: req.params.planId, user: req.user._id });
+    if (!list) return res.status(404).json({ success: false, message: 'Guest list not found' });
+
+    const guest = list.guests.id(req.params.guestId);
+    if (!guest) return res.status(404).json({ success: false, message: 'Guest not found' });
+
+    const plan = await EventPlan.findById(req.params.planId);
+    if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
+
+    const { rsvpLink } = buildRsvpPayload({ guest, plan, list });
+
+    return res.json({
+      success: true,
+      message: 'RSVP link generated',
+      data: {
+        guestId: guest._id,
+        name: guest.name,
+        email: guest.email || '',
+        rsvpLink,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
 
 // Helper — get or create GuestList doc for a plan
 const getOrCreateGuestList = async (planId, userId) => {
@@ -72,7 +127,7 @@ export const removeGuest = async (req, res) => {
 // POST /api/guests/:planId/invite — send RSVP emails to selected guests
 export const sendInvites = async (req, res) => {
   try {
-    const { guestIds } = req.body; // array of guest _id strings to invite
+    const { guestIds } = req.body;
     const list = await GuestList.findOne({ plan: req.params.planId, user: req.user._id });
     if (!list) return res.status(404).json({ success: false, message: 'Guest list not found' });
 
@@ -86,24 +141,23 @@ export const sendInvites = async (req, res) => {
     const results = [];
     for (const guest of targets) {
       if (!guest.email) {
-        results.push({ guestId: guest._id, status: 'skipped', reason: 'no email' });
+        results.push({
+          guestId: guest._id,
+          name: guest.name,
+          status: 'skipped',
+          reason: 'no email',
+        });
         continue;
       }
-      try {
-        // Generate per-guest JWT token (expires 7 days)
-        const token = jwt.sign(
-          { guestId: guest._id.toString(), planId: plan._id.toString(), listId: list._id.toString() },
-          process.env.JWT_SECRET,
-          { expiresIn: '7d' }
-        );
-        const rsvpLink = `${process.env.CLIENT_URL || 'http://localhost:5173'}/rsvp/${token}`;
 
+      const { rsvpLink, eventDate } = buildRsvpPayload({ guest, plan, list });
+      try {
         const emailResult = await sendRsvpEmail({
           to: guest.email,
           guestName: guest.name,
           hostName: req.user.name,
           eventTitle: plan.title,
-          eventDate: plan.eventDate ? new Date(plan.eventDate).toDateString() : 'TBD',
+          eventDate,
           eventType: plan.eventType || 'Event',
           rsvpLink,
         });
@@ -114,7 +168,9 @@ export const sendInvites = async (req, res) => {
           name: guest.name,
           status: 'sent',
           email: guest.email,
-          emailId: emailResult?.data?.id || null,
+          provider: emailResult?.provider || null,
+          messageId: emailResult?.id || null,
+          rsvpLink,
         });
       } catch (err) {
         results.push({
@@ -123,6 +179,7 @@ export const sendInvites = async (req, res) => {
           status: 'failed',
           email: guest.email,
           reason: err.message,
+          rsvpLink,
         });
       }
     }
@@ -138,7 +195,7 @@ export const sendInvites = async (req, res) => {
     const firstFailure = results.find((r) => r.status === 'failed')?.reason;
     const message =
       summary.failed === 0 && summary.skipped === 0
-        ? `Sent ${summary.sent} invitation(s) successfully.`
+        ? `Sent ${summary.sent} email invitation(s) successfully.`
         : summary.sent === 0 && summary.failed > 0
           ? `Failed to send ${summary.failed} invitation(s): ${firstFailure}`
           : `Processed invitations: ${summary.sent} sent, ${summary.failed} failed, ${summary.skipped} skipped.${firstFailure ? ` (${firstFailure})` : ''}`;

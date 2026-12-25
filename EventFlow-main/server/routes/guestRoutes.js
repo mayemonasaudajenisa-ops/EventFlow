@@ -7,6 +7,8 @@ import {
   removeGuest,
   sendInvites,
   handleRsvp,
+  getGuestInviteLink,
+  getEmailStatus,
 } from '../controllers/guestController.js';
 
 const router = express.Router();
@@ -14,9 +16,13 @@ const router = express.Router();
 // Public RSVP response route
 router.get('/rsvp/:token', handleRsvp);
 
+// Active email transport status (Gmail SMTP vs Resend)
+router.get('/email-status', protect, getEmailStatus);
+
 // Protected guest management routes
 router.get('/:planId', protect, getGuestList);
 router.post('/:planId', protect, addGuests);
+router.get('/:planId/:guestId/invite-link', protect, getGuestInviteLink);
 router.put('/:planId/:guestId', protect, updateGuest);
 router.delete('/:planId/:guestId', protect, removeGuest);
 router.post('/:planId/invite', protect, sendInvites);

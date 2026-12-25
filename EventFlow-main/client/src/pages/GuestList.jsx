@@ -24,6 +24,9 @@ export default function GuestList() {
   const [inviting, setInviting] = useState(false);
   const [inviteMsg, setInviteMsg] = useState('');
   const [inviteTone, setInviteTone] = useState('success');
+  const [emailStatus, setEmailStatus] = useState(null);
+  const [shareBusyId, setShareBusyId] = useState('');
+  const [copiedGuestId, setCopiedGuestId] = useState('');
 
   // Modal
   const [showModal, setShowModal] = useState(false);
@@ -48,6 +51,9 @@ export default function GuestList() {
       }
     };
     fetchPlans();
+    api.get('/guests/email-status')
+      .then((res) => setEmailStatus(res.data?.data || null))
+      .catch(() => {});
   }, []);
 
   // ───── Fetch guests when plan changes ─────
@@ -78,8 +84,13 @@ export default function GuestList() {
     try {
       if (editingGuest) {
         const res = await api.put(`/guests/${selectedPlanId}/${editingGuest._id}`, guestForm);
-        const updated = res.data.data?.guests || [];
-        setGuests(updated);
+        const saved = res.data?.data;
+        if (saved?._id) {
+          setGuests((prev) => prev.map((g) => (g._id === saved._id ? saved : g)));
+        } else {
+          const refreshed = await api.get(`/guests/${selectedPlanId}`);
+          setGuests(refreshed.data.data?.guests || []);
+        }
       } else {
         const res = await api.post(`/guests/${selectedPlanId}`, guestForm);
         const updated = res.data.data?.guests || [];
@@ -127,13 +138,15 @@ export default function GuestList() {
     }
   };
 
-  // ───── Send invitations ─────
+  // ───── Send email invitations ─────
   const handleSendInvites = async () => {
     if (selectedGuests.length === 0) return;
     setInviting(true);
     setInviteMsg('');
     try {
-      const res = await api.post(`/guests/${selectedPlanId}/invite`, { guestIds: selectedGuests });
+      const res = await api.post(`/guests/${selectedPlanId}/invite`, {
+        guestIds: selectedGuests,
+      });
       const summary = res.data?.summary;
       if (summary && summary.failed > 0 && summary.sent > 0) {
         setInviteTone('warning');
@@ -152,6 +165,35 @@ export default function GuestList() {
       setInviteMsg(err.response?.data?.message || 'Failed to send invitations');
     } finally {
       setInviting(false);
+    }
+  };
+
+  // ───── Copy RSVP link ─────
+  const handleCopyInviteLink = async (guest) => {
+    setShareBusyId(`${guest._id}:copy`);
+    try {
+      const res = await api.get(`/guests/${selectedPlanId}/${guest._id}/invite-link`);
+      const rsvpLink = res.data?.data?.rsvpLink;
+      if (!rsvpLink) throw new Error('Could not generate RSVP link');
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(rsvpLink);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = rsvpLink;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedGuestId(guest._id);
+      setInviteTone('success');
+      setInviteMsg(`Copied RSVP link for ${guest.name}: ${rsvpLink}`);
+      setTimeout(() => setCopiedGuestId((prev) => (prev === guest._id ? '' : prev)), 2500);
+    } catch (err) {
+      setInviteTone('error');
+      setInviteMsg(err.response?.data?.message || err.message || 'Failed to copy RSVP link');
+    } finally {
+      setShareBusyId('');
     }
   };
 
@@ -218,6 +260,27 @@ export default function GuestList() {
       </div>
 
       {error && <div className="alert alert-error"><span>{error}</span></div>}
+      {emailStatus?.provider === 'brevo' && (
+        <div className="alert alert-success text-sm py-2">
+          <span>
+            Email API: <strong>Brevo ({emailStatus.from})</strong> — ready to send invitations to any email address.
+          </span>
+        </div>
+      )}
+      {emailStatus?.provider === 'resend' && (
+        <div className="alert alert-info text-sm">
+          <span>
+            Email API: <strong>Resend Sandbox</strong> (restricted to your verified owner address). To email <strong>any Gmail address</strong>, add <code>BREVO_API_KEY</code> and <code>BREVO_SENDER_EMAIL</code> (or <code>SMTP_USER</code> / <code>SMTP_PASS</code>) in <code>server/.env</code>.
+          </span>
+        </div>
+      )}
+      {emailStatus?.provider === 'smtp' && (
+        <div className="alert alert-success text-sm py-2">
+          <span>
+            Email mode: <strong>SMTP ({emailStatus.from})</strong> — ready to send invitations to any email address.
+          </span>
+        </div>
+      )}
       {inviteMsg && (
         <div
           className={`alert ${
@@ -328,7 +391,15 @@ export default function GuestList() {
                         <td>{guest.plusOne ? '✅' : '—'}</td>
                         <td className="text-sm text-base-content/60 max-w-[100px] truncate">{guest.dietaryRestrictions || '—'}</td>
                         <td>
-                          <div className="flex gap-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              className="btn btn-outline btn-xs"
+                              onClick={() => handleCopyInviteLink(guest)}
+                              disabled={shareBusyId === `${guest._id}:copy`}
+                              title="Copy RSVP Link"
+                            >
+                              {copiedGuestId === guest._id ? 'Copied!' : 'Copy Link'}
+                            </button>
                             <button className="btn btn-ghost btn-xs" onClick={() => openEditModal(guest)} title="Edit">✏️</button>
                             <button className="btn btn-ghost btn-xs text-error" onClick={() => handleDeleteGuest(guest._id)} title="Delete">🗑️</button>
                           </div>
