@@ -3,11 +3,37 @@ import OrganizerProfile from '../models/OrganizerProfile.js';
 import EventPlan from '../models/EventPlan.js';
 import '../models/Category.js';
 
-// Configurable: set GEMINI_MODEL in server/.env to override (comma-separated list supported).
-const GEMINI_MODELS = (process.env.GEMINI_MODEL || 'gemini-2.5-flash,gemini-flash-latest')
-  .split(',')
-  .map((m) => m.trim())
-  .filter(Boolean);
+// Read GEMINI_MODEL at call time so .env values loaded via dotenv are always respected.
+const getGeminiModels = () =>
+  (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite,gemini-3.8-flash')
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+
+const BUDGET_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    costBreakdown: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          category: { type: 'string' },
+          estimatedCost: { type: 'number' },
+          percentage: { type: 'number' },
+          tips: { type: 'string' },
+        },
+        required: ['category', 'estimatedCost', 'percentage', 'tips'],
+      },
+    },
+    totalEstimated: { type: 'number' },
+    suggestions: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+  },
+  required: ['costBreakdown', 'totalEstimated', 'suggestions'],
+};
 
 const isPlaceholderKey = (key) => {
   if (!key || typeof key !== 'string') return true;
@@ -167,27 +193,43 @@ Rules:
 }`;
 
     const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+    const models = getGeminiModels();
 
     let rawText = '';
+    let modelUsed = '';
     let lastError = null;
-    for (const modelName of GEMINI_MODELS) {
+    for (const modelName of models) {
       try {
-        const response = await ai.models.generateContent({
+        const interaction = await ai.interactions.create({
           model: modelName,
-          contents: prompt,
-          config: {
-            systemInstruction:
-              'You are an expert Bangladeshi event budget planner. Always return strict, valid JSON only.',
-            responseMimeType: 'application/json',
+          input: prompt,
+          system_instruction:
+            'You are an expert Bangladeshi event budget planner. Always return strict, valid JSON only.',
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: BUDGET_RESPONSE_SCHEMA,
           },
+          store: false,
         });
-        rawText = (response.text || '').trim();
+        rawText = (interaction.output_text || '').trim();
+        modelUsed = modelName;
         lastError = null;
         break;
       } catch (err) {
         lastError = err;
-        const msg = String(err?.message || '');
-        if (!msg.includes('404') && !msg.includes('not found')) {
+        const status = err?.status;
+        const msg = String(err?.message || '').toLowerCase();
+        const isRetryableWithFallback =
+          status === 404 ||
+          status === 429 ||
+          status === 503 ||
+          msg.includes('404') ||
+          msg.includes('not found') ||
+          msg.includes('high demand') ||
+          msg.includes('overloaded') ||
+          msg.includes('unavailable');
+        if (!isRetryableWithFallback) {
           throw err;
         }
       }
@@ -257,28 +299,30 @@ Rules:
 
     return res.json({
       success: true,
-      message: 'AI budget plan generated via Gemini',
+      message: `AI budget plan generated via Gemini (${modelUsed})`,
       data: {
         costBreakdown,
         totalEstimated,
         suggestions,
         matchingOrganizers,
         associatedPlanId,
+        model: modelUsed,
       },
     });
   } catch (error) {
+    const status = error?.status;
     const msg = String(error?.message || 'Failed to generate AI budget plan.');
-    if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+    if (status === 401 || msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
       return res.status(401).json({
         success: false,
         message: 'Invalid Gemini API key. Please update GEMINI_API_KEY in server/.env and retry.',
       });
     }
-    if (msg.includes('PERMISSION_DENIED') || msg.includes('free tier is not available')) {
+    if (status === 403 || msg.includes('PERMISSION_DENIED') || msg.includes('free tier is not available')) {
       return res.status(403).json({
         success: false,
         message:
-          'Gemini API free tier is unavailable for this Google Cloud project (403 PERMISSION_DENIED). Enable billing or use a free-tier-enabled key, then retry.',
+          'Gemini API free tier is unavailable for this Google Cloud project (403 PERMISSION_DENIED). Enable billing at https://aistudio.google.com/billing or use a free-tier-enabled key in server/.env, then retry.',
       });
     }
     return res.status(502).json({

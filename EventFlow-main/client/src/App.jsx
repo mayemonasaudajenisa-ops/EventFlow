@@ -25,6 +25,7 @@ import EventPlanner from './pages/EventPlanner';
 import Chat from './pages/Chat';
 import AIBudgetPlanner from './pages/AIBudgetPlanner';
 import GuestList from './pages/GuestList';
+import RsvpResponse from './pages/RsvpResponse';
 import EventRequest from './pages/EventRequest';
 import BookingQuotes from './pages/BookingQuotes';
 import OrganizerBookings from './pages/OrganizerBookings';
@@ -274,6 +275,7 @@ function AppLayout() {
           <Route path="/compare" element={<PackageCompare />} />
         
           <Route path="/packages/:id" element={<PackageDetails />} />
+          <Route path="/rsvp/:token" element={<RsvpResponse />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/register" element={<Signup />} />

@@ -1,6 +1,6 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import passport from 'passport';
 import path from 'path';
@@ -29,8 +29,6 @@ import analyticsRoutes from './routes/analyticsRoutes.js';
 import venueRoutes from './routes/venueRoutes.js';
 import ChatRoom from './models/ChatRoom.js';
 import ChatMessage from './models/ChatMessage.js';
-
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

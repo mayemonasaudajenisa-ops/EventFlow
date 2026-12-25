@@ -23,6 +23,7 @@ export default function GuestList() {
   const [selectedGuests, setSelectedGuests] = useState([]);
   const [inviting, setInviting] = useState(false);
   const [inviteMsg, setInviteMsg] = useState('');
+  const [inviteTone, setInviteTone] = useState('success');
 
   // Modal
   const [showModal, setShowModal] = useState(false);
@@ -133,12 +134,21 @@ export default function GuestList() {
     setInviteMsg('');
     try {
       const res = await api.post(`/guests/${selectedPlanId}/invite`, { guestIds: selectedGuests });
-      setInviteMsg(res.data.message || `Invitations sent to ${selectedGuests.length} guest(s)!`);
+      const summary = res.data?.summary;
+      if (summary && summary.failed > 0 && summary.sent > 0) {
+        setInviteTone('warning');
+      } else if (summary && summary.sent === 0 && summary.skipped > 0) {
+        setInviteTone('warning');
+      } else {
+        setInviteTone('success');
+      }
+      setInviteMsg(res.data?.message || `Invitations sent to ${selectedGuests.length} guest(s)!`);
       setSelectedGuests([]);
       // Refresh guests
       const updated = await api.get(`/guests/${selectedPlanId}`);
       setGuests(updated.data.data?.guests || []);
     } catch (err) {
+      setInviteTone('error');
       setInviteMsg(err.response?.data?.message || 'Failed to send invitations');
     } finally {
       setInviting(false);
@@ -208,7 +218,19 @@ export default function GuestList() {
       </div>
 
       {error && <div className="alert alert-error"><span>{error}</span></div>}
-      {inviteMsg && <div className={`alert ${inviteMsg.includes('Fail') || inviteMsg.includes('fail') ? 'alert-error' : 'alert-success'}`}><span>{inviteMsg}</span></div>}
+      {inviteMsg && (
+        <div
+          className={`alert ${
+            inviteTone === 'error'
+              ? 'alert-error'
+              : inviteTone === 'warning'
+                ? 'alert-warning'
+                : 'alert-success'
+          }`}
+        >
+          <span>{inviteMsg}</span>
+        </div>
+      )}
 
       {selectedPlanId && (
         <>

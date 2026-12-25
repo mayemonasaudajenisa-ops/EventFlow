@@ -3,16 +3,30 @@ import { Resend } from 'resend';
 // Lazy init so a missing RESEND_API_KEY does not crash the whole server at
 // startup. Email features fail with a clear message only when actually used.
 let resendClient = null;
+let cachedApiKey = '';
+
+const escapeHtml = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const getResend = () => {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  if (!apiKey || apiKey === 'your_resend_api_key_here') {
     throw new Error('Email service is not configured (RESEND_API_KEY is missing)');
   }
-  if (!resendClient) {
+  if (!resendClient || cachedApiKey !== apiKey) {
     resendClient = new Resend(apiKey);
+    cachedApiKey = apiKey;
   }
   return resendClient;
 };
+
+const getFromAddress = () =>
+  (process.env.RESEND_FROM_EMAIL || 'EventFlow <onboarding@resend.dev>').trim();
 
 /**
  * Send RSVP invitation email to a guest.
@@ -34,6 +48,13 @@ export const sendRsvpEmail = async ({
   eventType,
   rsvpLink,
 }) => {
+  const safeGuestName = escapeHtml(guestName || 'Guest');
+  const safeHostName = escapeHtml(hostName || 'Your host');
+  const safeEventTitle = escapeHtml(eventTitle || 'Special Event');
+  const safeEventDate = escapeHtml(eventDate || 'TBD');
+  const safeEventType = escapeHtml(eventType || 'Special Event');
+  const safeRsvpLink = escapeHtml(rsvpLink);
+
   const html = `
 <!DOCTYPE html>
 <html lang="en">
@@ -51,22 +72,22 @@ export const sendRsvpEmail = async ({
           <tr>
             <td style="background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);padding:40px 32px;text-align:center;">
               <h1 style="color:#fff;margin:0;font-size:32px;font-weight:700;letter-spacing:-0.5px;">🎉 You're Invited!</h1>
-              <p style="color:rgba(255,255,255,0.85);margin:8px 0 0;font-size:16px;">${eventType || 'Special Event'}</p>
+              <p style="color:rgba(255,255,255,0.85);margin:8px 0 0;font-size:16px;">${safeEventType}</p>
             </td>
           </tr>
           <!-- Body -->
           <tr>
             <td style="padding:40px 32px;">
-              <p style="font-size:16px;color:#374151;margin:0 0 16px;">Dear <strong>${guestName}</strong>,</p>
+              <p style="font-size:16px;color:#374151;margin:0 0 16px;">Dear <strong>${safeGuestName}</strong>,</p>
               <p style="font-size:16px;color:#374151;margin:0 0 24px;">
-                <strong>${hostName}</strong> cordially invites you to celebrate
+                <strong>${safeHostName}</strong> cordially invites you to celebrate
               </p>
               <!-- Event Card -->
               <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;margin-bottom:28px;">
                 <tr>
                   <td style="padding:24px;">
-                    <h2 style="margin:0 0 12px;font-size:22px;color:#111827;">${eventTitle}</h2>
-                    <p style="margin:0;font-size:15px;color:#6b7280;">📅 &nbsp;${eventDate}</p>
+                    <h2 style="margin:0 0 12px;font-size:22px;color:#111827;">${safeEventTitle}</h2>
+                    <p style="margin:0;font-size:15px;color:#6b7280;">📅 &nbsp;${safeEventDate}</p>
                   </td>
                 </tr>
               </table>
@@ -75,14 +96,14 @@ export const sendRsvpEmail = async ({
               <table cellpadding="0" cellspacing="0" style="margin:0 auto 28px;">
                 <tr>
                   <td align="center" style="background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);border-radius:8px;">
-                    <a href="${rsvpLink}" style="display:inline-block;padding:14px 36px;color:#fff;font-size:16px;font-weight:600;text-decoration:none;letter-spacing:0.3px;">
+                    <a href="${safeRsvpLink}" style="display:inline-block;padding:14px 36px;color:#fff;font-size:16px;font-weight:600;text-decoration:none;letter-spacing:0.3px;">
                       RSVP Now →
                     </a>
                   </td>
                 </tr>
               </table>
               <p style="font-size:13px;color:#9ca3af;text-align:center;margin:0;">
-                Or copy this link: <a href="${rsvpLink}" style="color:#667eea;">${rsvpLink}</a>
+                Or copy this link: <a href="${safeRsvpLink}" style="color:#667eea;">${safeRsvpLink}</a>
               </p>
             </td>
           </tr>
@@ -102,11 +123,18 @@ export const sendRsvpEmail = async ({
 </html>`;
 
   const response = await getResend().emails.send({
-    from: 'EventFlow <onboarding@resend.dev>',
+    from: getFromAddress(),
     to,
-    subject: `You're invited to ${eventTitle}!`,
+    subject: `You're invited to ${eventTitle || 'a special event'}!`,
     html,
   });
+
+  if (response?.error) {
+    const err = new Error(response.error.message || 'Resend failed to send email');
+    err.statusCode = response.error.statusCode || 502;
+    err.name = response.error.name || 'ResendError';
+    throw err;
+  }
 
   return response;
 };

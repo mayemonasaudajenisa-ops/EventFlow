@@ -98,7 +98,7 @@ export const sendInvites = async (req, res) => {
         );
         const rsvpLink = `${process.env.CLIENT_URL || 'http://localhost:5173'}/rsvp/${token}`;
 
-        await sendRsvpEmail({
+        const emailResult = await sendRsvpEmail({
           to: guest.email,
           guestName: guest.name,
           hostName: req.user.name,
@@ -109,20 +109,53 @@ export const sendInvites = async (req, res) => {
         });
 
         guest.inviteSentAt = new Date();
-        results.push({ guestId: guest._id, status: 'sent', email: guest.email });
+        results.push({
+          guestId: guest._id,
+          name: guest.name,
+          status: 'sent',
+          email: guest.email,
+          emailId: emailResult?.data?.id || null,
+        });
       } catch (err) {
-        results.push({ guestId: guest._id, status: 'failed', reason: err.message });
+        results.push({
+          guestId: guest._id,
+          name: guest.name,
+          status: 'failed',
+          email: guest.email,
+          reason: err.message,
+        });
       }
     }
 
     await list.save();
-    return res.json({ success: true, message: 'Invitations processed', data: results });
+
+    const summary = {
+      sent: results.filter((r) => r.status === 'sent').length,
+      failed: results.filter((r) => r.status === 'failed').length,
+      skipped: results.filter((r) => r.status === 'skipped').length,
+    };
+
+    const firstFailure = results.find((r) => r.status === 'failed')?.reason;
+    const message =
+      summary.failed === 0 && summary.skipped === 0
+        ? `Sent ${summary.sent} invitation(s) successfully.`
+        : summary.sent === 0 && summary.failed > 0
+          ? `Failed to send ${summary.failed} invitation(s): ${firstFailure}`
+          : `Processed invitations: ${summary.sent} sent, ${summary.failed} failed, ${summary.skipped} skipped.${firstFailure ? ` (${firstFailure})` : ''}`;
+
+    const httpStatus = summary.sent === 0 && summary.failed > 0 ? 502 : 200;
+    return res.status(httpStatus).json({
+      success: summary.sent > 0 || summary.failed === 0,
+      message,
+      summary,
+      data: results,
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 };
 
-// GET /api/rsvp/:token — PUBLIC — handle RSVP response
+// GET /api/guests/rsvp/:token — PUBLIC — handle RSVP response
 export const handleRsvp = async (req, res) => {
   try {
     const { token } = req.params;
@@ -135,7 +168,7 @@ export const handleRsvp = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid or expired RSVP link' });
     }
 
-    const { guestId, listId } = decoded;
+    const { guestId, listId, planId } = decoded;
     const list = await GuestList.findById(listId);
     if (!list) return res.status(404).json({ success: false, message: 'Guest list not found' });
 
@@ -149,10 +182,23 @@ export const handleRsvp = async (req, res) => {
       await list.save();
     }
 
+    const plan = planId ? await EventPlan.findById(planId).select('title eventDate eventType venue') : null;
+
     return res.json({
       success: true,
-      message: 'RSVP recorded',
-      data: { name: guest.name, rsvpStatus: guest.rsvpStatus },
+      message: status && allowed.includes(status) ? 'RSVP recorded' : 'Invitation loaded',
+      data: {
+        name: guest.name,
+        rsvpStatus: guest.rsvpStatus,
+        event: plan
+          ? {
+              title: plan.title,
+              eventType: plan.eventType,
+              eventDate: plan.eventDate,
+              venue: plan.venue,
+            }
+          : null,
+      },
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
