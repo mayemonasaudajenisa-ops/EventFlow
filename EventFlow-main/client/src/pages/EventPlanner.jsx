@@ -79,17 +79,7 @@ export default function EventPlanner() {
     }
   };
 
-  // ───── Create / Edit Plan ─────
-  const openCreateModal = () => {
-    setEditingPlan(null);
-    setPlanForm(defaultPlanForm);
-    setCoverFile(null);
-    setCoverPreview('');
-    setRemoveCoverImage(false);
-    setPlanError('');
-    setShowPlanModal(true);
-  };
-
+  // ───── Edit Plan ─────
   const openEditModal = (plan) => {
     setEditingPlan(plan);
     setPlanForm({
@@ -121,14 +111,9 @@ export default function EventPlanner() {
       if (removeCoverImage) fd.append('removeCoverImage', 'true');
 
       const config = { headers: { 'Content-Type': 'multipart/form-data' } };
-      if (editingPlan) {
-        const res = await api.put(`/planner/${editingPlan._id}`, fd, config);
-        setPlans(plans.map(p => p._id === editingPlan._id ? res.data.data : p));
-        if (selectedPlan?._id === editingPlan._id) setSelectedPlan(res.data.data);
-      } else {
-        const res = await api.post('/planner', fd, config);
-        setPlans([res.data.data, ...plans]);
-      }
+      const res = await api.put(`/planner/${editingPlan._id}`, fd, config);
+      setPlans(plans.map(p => p._id === editingPlan._id ? res.data.data : p));
+      if (selectedPlan?._id === editingPlan._id) setSelectedPlan(res.data.data);
       setShowPlanModal(false);
     } catch (err) {
       setPlanError(err.response?.data?.message || 'Failed to save plan');
@@ -305,10 +290,6 @@ export default function EventPlanner() {
           <h1 className="text-3xl font-extrabold">Event Planner</h1>
           <p className="text-base-content/60 text-sm mt-1">Manage your event budgets, expenses and checklists</p>
         </div>
-        <button className="btn btn-primary" onClick={openCreateModal}>
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-          New Plan
-        </button>
       </div>
 
       {/* Error */}
@@ -322,8 +303,7 @@ export default function EventPlanner() {
           <div className="card-body items-center text-center py-16">
             <div className="text-5xl mb-4">📋</div>
             <h2 className="card-title">No Plans Yet</h2>
-            <p className="text-base-content/60">Create your first event plan to get started.</p>
-            <button className="btn btn-primary mt-4" onClick={openCreateModal}>Create Plan</button>
+            <p className="text-base-content/60">Your event plan will appear here after the 30% advance is paid.</p>
           </div>
         </div>
       ) : (
@@ -756,7 +736,7 @@ export default function EventPlanner() {
       {showPlanModal && (
         <div className="modal modal-open">
           <div className="modal-box">
-            <h3 className="font-bold text-lg mb-4">{editingPlan ? 'Edit Plan' : 'Create New Plan'}</h3>
+            <h3 className="font-bold text-lg mb-4">Edit Plan</h3>
             <form onSubmit={handleSavePlan} className="space-y-4">
               <div className="form-control">
                 <label className="label"><span className="label-text">Plan Title</span></label>
@@ -819,7 +799,7 @@ export default function EventPlanner() {
               <div className="modal-action">
                 <button type="button" className="btn btn-ghost" onClick={() => setShowPlanModal(false)}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={planSaving}>
-                  {planSaving ? <span className="loading loading-spinner loading-sm" /> : (editingPlan ? 'Save Changes' : 'Create Plan')}
+                  {planSaving ? <span className="loading loading-spinner loading-sm" /> : 'Save Changes'}
                 </button>
               </div>
             </form>

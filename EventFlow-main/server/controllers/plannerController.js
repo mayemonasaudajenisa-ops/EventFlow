@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import EventPlan from '../models/EventPlan.js';
+import Booking from '../models/Booking.js';
 import { uploadDir } from '../middleware/upload.js';
 import { buildExpenseVoucherPdf } from '../services/voucherService.js';
 
@@ -92,7 +93,13 @@ export const getPlans = async (req, res) => {
       req.user.role === 'admin'
         ? {}
         : { $or: [{ user: req.user._id }, { organizer: req.user._id }] };
-    const plans = await EventPlan.find(query)
+    // Only bookings whose 30% advance has been paid (cancelled ones excluded)
+    const paidBookingIds = await Booking.find({
+      'payment.paymentStatus': { $in: ['Advance Paid', 'Fully Paid'] },
+      status: { $ne: 'Cancelled' },
+    }).distinct('_id');
+
+    const plans = await EventPlan.find({ ...query, booking: { $in: paidBookingIds } })
       .populate(BOOKING_POPULATE)
       .populate('organizer', 'name email')
       .populate('user', 'name email')
